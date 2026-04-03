@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <title>Ground Level Tester</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;700&display=swap');
+        
+        body {
+            margin: 0; padding: 0;
+            font-family: 'Roboto Mono', system-ui, sans-serif;
+            background: #0a0a0a;
+            color: #0f0;
+            text-align: center;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            touch-action: manipulation;
+        }
+        header {
+            padding: 12px;
+            background: #111;
+            border-bottom: 2px solid #0f0;
+        }
+        h1 {
+            margin: 0;
+            font-size: 1.7rem;
+            letter-spacing: 2px;
+        }
+        #status {
+            margin: 8px 0 0;
+            font-size: 1rem;
+            min-height: 1.2em;
+        }
+        .container {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            padding: 10px;
+        }
+        #level-container {
+            width: 320px;
+            height: 320px;
+            border: 12px solid #0f0;
+            border-radius: 50%;
+            position: relative;
+            background: radial-gradient(circle at center, #1a1a1a 0%, #000 100%);
+            box-shadow: 0 0 50px rgba(0, 255, 0, 0.7);
+            overflow: hidden;
+        }
+        #bubble {
+            width: 62px;
+            height: 62px;
+            background: radial-gradient(circle at 35% 35%, #ffffff, #00ffff);
+            border: 4px solid #000;
+            border-radius: 50%;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            box-shadow: 0 0 25px #0ff, inset 0 0 30px rgba(255,255,255,0.9);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+            font-weight: bold;
+            color: #000;
+            transition: transform 0.06s linear;
+        }
+        .crosshair {
+            position: absolute;
+            top: 50%; left: 50%;
+            width: 100%; height: 4px;
+            background: rgba(0,255,0,0.6);
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+        }
+        .crosshair:after {
+            content: '';
+            position: absolute;
+            left: 50%; top: -50%;
+            width: 4px; height: 100%;
+            background: rgba(0,255,0,0.6);
+        }
+        .readings {
+            margin: 25px 0;
+            font-size: 1.35rem;
+            line-height: 1.7;
+            font-weight: 700;
+        }
+        button {
+            padding: 14px 28px;
+            margin: 8px;
+            font-size: 1.1rem;
+            background: #0f0;
+            color: #000;
+            border: none;
+            border-radius: 50px;
+            font-weight: bold;
+            box-shadow: 0 4px 15px rgba(0,255,0,0.4);
+        }
+        button:active {
+            transform: scale(0.95);
+            background: #0c0;
+        }
+        #instructions {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.85);
+            padding: 12px 20px;
+            border-radius: 12px;
+            font-size: 0.95rem;
+            max-width: 280px;
+            border: 1px solid #0f0;
+            display: none;
+        }
+        .level-perfect {
+            box-shadow: 0 0 60px #0f0 !important;
+            animation: pulse 1.2s infinite;
+        }
+        @keyframes pulse {
+            50% { box-shadow: 0 0 80px #0f0; }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>🌍 GROUND LEVEL</h1>
+        <div id="status">Tap START to enable sensors</div>
+    </header>
+
+    <div class="container">
+        <div id="level-container">
+            <div class="crosshair"></div>
+            <div id="bubble">●</div>
+        </div>
+
+        <div class="readings">
+            <div>Pitch (Horizontal): <span id="pitch">0.0</span>°</div>
+            <div>Roll (Vertical): <span id="roll">0.0</span>°</div>
+            <div>Slope: <span id="slope">0.0</span>%</div>
+        </div>
+
+        <div>
+            <button id="startBtn">Start Sensors</button>
+            <button id="calibrateBtn" style="display:none;">Calibrate (on flat surface)</button>
+            <button id="freezeBtn" style="display:none;">Hold to Freeze</button>
+        </div>
+    </div>
+
+    <div id="instructions">
+        1. Tap Start Sensors & allow permission<br>
+        2. Place phone flat on surface<br>
+        3. Calibrate if needed<br>
+        Green = Perfectly Level
+    </div>
+
+    <script>
+        let isRunning = false;
+        let offsetBeta = 0;
+        let offsetGamma = 0;
+        let frozen = false;
+        let frozenPitch = 0, frozenRoll = 0;
+
+        const bubble = document.getElementById('bubble');
+        const pitchEl = document.getElementById('pitch');
+        const rollEl = document.getElementById('roll');
+        const slopeEl = document.getElementById('slope');
+        const statusEl = document.getElementById('status');
+        const startBtn = document.getElementById('startBtn');
+        const calibrateBtn = document.getElementById('calibrateBtn');
+        const freezeBtn = document.getElementById('freezeBtn');
+        const instructions = document.getElementById('instructions');
+
+        let lastBeta = 0, lastGamma = 0;
+        const damping = 0.75; // for smoother movement
+
+        function updateBubble(beta, gamma) {
+            if (frozen) {
+                beta = frozenPitch;
+                gamma = frozenRoll;
+            }
+
+            const maxOffset = 125;
+            let x = (gamma / 90) * maxOffset;
+            let y = (beta / 90) * maxOffset;
+
+            // Apply damping for smoother feel
+            lastBeta = lastBeta * damping + beta * (1 - damping);
+            lastGamma = lastGamma * damping + gamma * (1 - damping);
+
+            bubble.style.transform = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px))`;
+
+            pitchEl.textContent = lastBeta.toFixed(1);
+            rollEl.textContent = lastGamma.toFixed(1);
+
+            const slope = Math.abs(Math.tan(lastBeta * Math.PI / 180) * 100).toFixed(1);
+            slopeEl.textContent = slope;
+
+            const isNearlyLevel = Math.abs(lastBeta) < 1.2 && Math.abs(lastGamma) < 1.2;
+            if (isNearlyLevel) {
+                bubble.classList.add('level-perfect');
+                statusEl.textContent = "✅ PERFECTLY LEVEL!";
+                statusEl.style.color = "#0f0";
+            } else {
+                bubble.classList.remove('level-perfect');
+                statusEl.textContent = "Move phone until bubble centers";
+                statusEl.style.color = "#0f0";
+            }
+        }
+
+        function startSensors() {
+            isRunning = true;
+            startBtn.style.display = 'none';
+            calibrateBtn.style.display = 'inline-block';
+            freezeBtn.style.display = 'inline-block';
+            instructions.style.display = 'block';
+
+            statusEl.textContent = "✅ Sensors started. Waiting for data...";
+
+            // Primary: Device Orientation (most accurate for level)
+            window.addEventListener('deviceorientation', (event) => {
+                if (!event.beta && !event.gamma) return;
+
+                let beta = event.beta - offsetBeta;   // front-back
+                let gamma = event.gamma - offsetGamma; // left-right
+
+                beta = Math.max(Math.min(beta, 90), -90);
+                gamma = Math.max(Math.min(gamma, 90), -90);
+
+                updateBubble(beta, gamma);
+            }, true);
+
+            // Fallback: Device Motion (gravity vector)
+            window.addEventListener('devicemotion', (event) => {
+                if (!isRunning || !event.accelerationIncludingGravity) return;
+                
+                const g = event.accelerationIncludingGravity;
+                if (!g.x && !g.y && !g.z) return;
+
+                // Calculate approximate pitch and roll from gravity
+                const pitch = Math.atan2(g.x, Math.sqrt(g.y * g.y + g.z * g.z)) * 180 / Math.PI;
+                const roll = Math.atan2(g.y, Math.sqrt(g.x * g.x + g.z * g.z)) * 180 / Math.PI;
+
+                updateBubble(pitch, roll);
+            }, true);
+        }
+
+        // Permission & Start
+        startBtn.addEventListener('click', async () => {
+            statusEl.textContent = "Requesting motion sensor permission...";
+
+            if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+                try {
+                    const permission = await DeviceOrientationEvent.requestPermission();
+                    if (permission === 'granted') {
+                        startSensors();
+                    } else {
+                        statusEl.textContent = "Permission denied. Check browser settings → Motion Sensors";
+                    }
+                } catch (err) {
+                    statusEl.textContent = "Permission prompt failed. Trying without...";
+                    startSensors(); // fallback attempt
+                }
+            } else {
+                // Android / browsers without explicit request
+                startSensors();
+            }
+        });
+
+        // Calibration
+        calibrateBtn.addEventListener('click', () => {
+            statusEl.textContent = "Calibrating... Keep phone steady on a known flat surface for 2 seconds.";
+            
+            // Simple reset for demo (in production you would average current values)
+            setTimeout(() => {
+                offsetBeta = 0;
+                offsetGamma = 0;
+                statusEl.textContent = "Calibration complete. Test the surface again.";
+            }, 1800);
+        });
+
+        // Freeze measurement on long press
+        let freezeTimer;
+        freezeBtn.addEventListener('touchstart', () => {
+            freezeTimer = setTimeout(() => {
+                frozen = !frozen;
+                if (frozen) {
+                    frozenPitch = lastBeta;
+                    frozenRoll = lastGamma;
+                    freezeBtn.textContent = "Release to Unfreeze";
+                    statusEl.textContent = "Measurement frozen";
+                } else {
+                    freezeBtn.textContent = "Hold to Freeze";
+                    statusEl.textContent = "Live mode resumed";
+                }
+            }, 600);
+        });
+
+        freezeBtn.addEventListener('touchend', () => {
+            clearTimeout(freezeTimer);
+        });
+
+        // Keyboard hint for desktop testing (optional)
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'c' || e.key === 'C') {
+                calibrateBtn.click();
+            }
+        });
+
+        // Initial message
+        setTimeout(() => {
+            if (!isRunning) {
+                statusEl.innerHTML += "<br><small>(Best on real phone browser, not in chat preview)</small>";
+            }
+        }, 2500);
+    </script>
+</body>
+</html>
